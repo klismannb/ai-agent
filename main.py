@@ -1,8 +1,10 @@
 import os
 import argparse
+from functions.call_function import schema_get_files_info, schema_get_file_content, schema_run_python_file, schema_write_file, call_function
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
+from prompts import SYSTEM_PROMPT
 
 
 load_dotenv()
@@ -20,13 +22,39 @@ args = parser.parse_args()
 
 messages = [types.Content(role="user", parts=[types.Part(text=args.user_prompt)])]
 
+available_functions = types.Tool(
+    function_declarations=[schema_get_files_info, schema_get_file_content, schema_run_python_file, schema_write_file],
+)
+
+config = types.GenerateContentConfig(tools=[available_functions], system_instruction=SYSTEM_PROMPT)
+
 response = client.models.generate_content(
     model='gemini-2.5-flash',
-    contents=messages
+    contents=messages,
+    config=config
 )
 
 if response.usage_metadata == None:
     raise RuntimeError("API Request for Gemini was failed...")
+
+if len(response.function_calls) is not None:
+    for function_call in response.function_calls:
+        print(f"Calling function: {function_call.name}({function_call.args})")
+        function_call_result = call_function(function_call)
+
+        if len(function_call_result.parts) == 0:
+            raise Exception('function call has no parts in it')
+
+        if type(function_call_result.parts[0].function_response) != types.FunctionResponse:
+            raise Exception('function_response is not of the required type')
+
+        print(function_call)
+
+        function_results = [function_call_result.parts[0]]
+
+        if args.verbose:
+            print(f"-> {function_call_result.parts[0].function_response.response}")
+
 
 if args.verbose:
     print(f"User prompt: {args.user_prompt}")
